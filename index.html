@@ -1,50 +1,159 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-  <!--
-    If you are serving your web app in a path other than the root, change the
-    href value below to reflect the base path you are serving from.
-
-    The path provided below has to start and end with a slash "/" in order for
-    it to work correctly.
-
-    For more details:
-    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
-
-    This is a placeholder for base href that will be replaced by the value of
-    the `--base-href` argument provided to `flutter build`.
-  -->
-  <meta name="description" content="Decrypt RPG Maker MV encrypted images (.rpgmvp, .png_) without key. View and download images online.">
-  <meta name="keywords" content="RPG Maker MV, RPGMV, PNG decrypter, encrypted images, flutter web, game dev tools">
-  <meta name="robots" content="index, follow">
-  <!-- Add Open Graph tags for social media -->
-  <meta property="og:title" content="RPGMV Decrypter & Viewer">
-  <meta property="og:description" content="Decrypt RPG Maker MV encrypted images without key and view them online.">
-  <meta property="og:type" content="website">
-
-  <meta name="google-site-verification" content="HYeoXsbvQ8Qiu_TBnR0nC5v7GGUn3HbBIbpmjW9OAl0" />
-
   <meta charset="UTF-8">
-  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-
-  <!-- iOS meta tags & icons -->
-  <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content=".rpgmvp/.png_ File Viewer">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RPGMV Decrypter &amp; Viewer – .rpgmvp / .png_ files</title>
+  <meta name="description" content="Decrypt RPG Maker MV and MZ encrypted images (.rpgmvp, .png_) and audio (.rpgmvo, .ogg_, .rpgmvm, .m4a_) without a key. View, play and download them in your browser. Nothing is uploaded.">
+  <meta name="keywords" content="RPG Maker MV, RPG Maker MZ, RPGMV, rpgmvp, png_, ogg_, decrypter, decrypt, viewer, encrypted images, game dev tools">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://zaher-neon.github.io/rpgmvp-png_-viewer/">
+  <meta property="og:title" content="RPGMV Decrypter &amp; Viewer">
+  <meta property="og:description" content="Decrypt RPG Maker MV/MZ encrypted images and audio without a key, right in your browser.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://zaher-neon.github.io/rpgmvp-png_-viewer/">
+  <meta name="google-site-verification" content="HYeoXsbvQ8Qiu_TBnR0nC5v7GGUn3HbBIbpmjW9OAl0" />
+  <meta name="theme-color" content="#14161c">
+  <meta name="apple-mobile-web-app-title" content="RPGMV Viewer">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
-
-  <!-- Favicon -->
-  <link rel="icon" type="image/png" href="favicon.jpg"/>
-
-  <title>.rpgmvp/.png_ File Viewer</title>
+  <link rel="icon" type="image/jpeg" href="favicon.jpg">
   <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="css/style.css">
+  <script>try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch {}</script>
+  <script type="module" src="js/app.js"></script>
 </head>
 <body>
-  <script src="flutter_bootstrap.js" async></script>
+  <header class="topbar">
+    <a class="brand" href="./">
+      <img src="favicon.jpg" alt="" width="32" height="32">
+      <span>RPGMV Decrypter <small>&amp; Viewer</small></span>
+    </a>
+    <button class="icon-btn" id="themeBtn" type="button" title="Toggle light / dark" aria-label="Toggle light or dark theme">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></svg>
+    </button>
+  </header>
+
+  <main>
+    <section id="intro" class="intro">
+      <h1>View and decrypt RPG Maker MV / MZ files</h1>
+      <p>Decrypt images and audio from RPG Maker games. Images need no key. Pick a game folder and every file in every subfolder is found and shown. Everything runs in your browser and nothing is uploaded.</p>
+    </section>
+
+    <section id="drop" class="dropzone" tabindex="0" aria-label="Drop files or folders here">
+      <svg class="drop-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+      <p class="drop-title">Drop files or a whole game folder here</p>
+      <p class="drop-sub">Images: <code>.rpgmvp</code> <code>.png_</code> &nbsp;·&nbsp; Audio: <code>.rpgmvo</code> <code>.ogg_</code> <code>.rpgmvm</code> <code>.m4a_</code> &nbsp;·&nbsp; Key: <code>System.json</code><br>Folders are searched through all subfolders. Unencrypted <code>.png</code> <code>.jpg</code> <code>.ogg</code> <code>.m4a</code> <code>.mp3</code> and similar files are shown too.</p>
+      <div class="drop-actions">
+        <button class="btn primary" id="pickFiles" type="button">Choose files</button>
+        <button class="btn" id="pickFolder" type="button">Choose folder</button>
+      </div>
+      <p class="drop-note">🔒 Files are read on your own computer and are never uploaded. Dragging a folder onto this page works too, with no prompts.</p>
+      <input type="file" id="fileInput" multiple hidden accept=".rpgmvp,.png_,.rpgmvo,.ogg_,.rpgmvm,.m4a_,.json,.png,.jpg,.jpeg,.webp,.gif,.bmp,.ogg,.m4a,.mp3,.wav">
+      <input type="file" id="folderInput" webkitdirectory multiple hidden>
+    </section>
+
+    <section id="workspace" class="workspace" hidden>
+      <div class="keybar" id="keybar">
+        <div class="key-info">
+          <span class="label">Encryption key</span>
+          <code id="keyValue">not found yet</code>
+          <span class="key-src" id="keySource"></span>
+          <button class="btn small" id="copyKey" type="button" hidden>Copy</button>
+        </div>
+        <form class="key-form" id="keyForm">
+          <input id="keyInput" type="text" placeholder="Paste a 32-character hex key" spellcheck="false" autocomplete="off" aria-label="Encryption key">
+          <button class="btn small" type="submit">Use key</button>
+        </form>
+      </div>
+
+      <div class="toolbar">
+        <input type="search" id="search" placeholder="Search by name or folder…" aria-label="Search">
+        <select id="kindFilter" aria-label="Type">
+          <option value="all">All types</option>
+          <option value="image">Images</option>
+          <option value="audio">Audio</option>
+          <option value="enc">Encrypted only</option>
+          <option value="plain">Not encrypted only</option>
+        </select>
+        <select id="folderFilter" aria-label="Folder"><option value="">All folders</option></select>
+        <select id="sort" aria-label="Sort">
+          <option value="path">Sort: folder</option>
+          <option value="name">Sort: name</option>
+          <option value="size">Sort: file size</option>
+          <option value="dims">Sort: dimensions</option>
+        </select>
+        <label class="range" title="Thumbnail size">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>
+          <input type="range" id="thumbSize" min="90" max="360" value="170" aria-label="Thumbnail size">
+        </label>
+        <div class="seg" role="group" aria-label="Background">
+          <button type="button" data-bg="checker" class="active" title="Checkerboard background">▦</button>
+          <button type="button" data-bg="dark" title="Dark background">●</button>
+          <button type="button" data-bg="light" title="Light background">○</button>
+        </div>
+        <label class="check"><input type="checkbox" id="pixelated"> Pixel-perfect</label>
+        <div class="actions">
+          <button class="btn" id="addMore" type="button">Add more</button>
+          <button class="btn" id="saveFolder" type="button" hidden>Save to folder</button>
+          <button class="btn primary" id="downloadZip" type="button">Download ZIP</button>
+          <button class="btn ghost" id="clearAll" type="button">Clear</button>
+        </div>
+      </div>
+
+      <div class="statusline">
+        <span id="stats"></span>
+        <div class="progress" id="progress" hidden><div class="bar"></div><span class="ptext"></span></div>
+      </div>
+
+      <div class="grid" id="grid"></div>
+      <p class="empty" id="emptyMsg" hidden>No files match your filters.</p>
+    </section>
+
+    <section class="about" id="about">
+      <details>
+        <summary>How does it work?</summary>
+        <p>RPG Maker MV and MZ "encrypt" game files by adding a 16-byte header and XOR-ing only the next 16 bytes with the game's key. Every PNG starts with the same 16 bytes, so images can be restored without knowing the key, and the key can be worked out from any image.</p>
+        <p>Audio files (<code>.rpgmvo</code>/<code>.ogg_</code>, <code>.rpgmvm</code>/<code>.m4a_</code>) need the key. It's taken automatically from any image you add, or from the game's <code>data/System.json</code>. You can also paste it in.</p>
+        <p>Your files are processed locally in the browser and are never uploaded anywhere.</p>
+      </details>
+      <details>
+        <summary>Tips</summary>
+        <ul>
+          <li>Drop the game's <code>www</code> folder (MV) or game folder (MZ) to load everything at once, with folders kept.</li>
+          <li>Click an image to open the viewer. <kbd>←</kbd> <kbd>→</kbd> move between images, <kbd>+</kbd> <kbd>−</kbd> zoom, <kbd>0</kbd> fit, <kbd>1</kbd> actual size, mouse wheel zooms, drag pans.</li>
+          <li>Turn on "Pixel-perfect" to keep pixel art sharp when zoomed in.</li>
+          <li>"Save to folder" (Chrome / Edge) writes all files straight to a folder on disk, keeping the folder structure.</li>
+        </ul>
+      </details>
+      <p class="foot">Only use this on games you own or have permission to work with. · <a href="https://github.com/zaher-neon/rpgmvp-png_-viewer" target="_blank" rel="noopener">Source on GitHub</a></p>
+    </section>
+  </main>
+
+  <div class="drag-overlay" id="dragOverlay" hidden><div>Drop to add files</div></div>
+
+  <dialog class="viewer" id="viewer" aria-label="Image viewer">
+    <div class="viewer-bar">
+      <div class="viewer-title">
+        <strong id="vName"></strong>
+        <span id="vMeta"></span>
+      </div>
+      <div class="viewer-tools">
+        <button class="icon-btn" id="vZoomOut" type="button" title="Zoom out (−)" aria-label="Zoom out">−</button>
+        <button class="btn small" id="vZoomLabel" type="button" title="Fit to screen (0)">100%</button>
+        <button class="icon-btn" id="vZoomIn" type="button" title="Zoom in (+)" aria-label="Zoom in">+</button>
+        <button class="btn small" id="vActual" type="button" title="Actual size (1)">1:1</button>
+        <button class="btn small" id="vDownload" type="button">Download</button>
+        <button class="icon-btn" id="vClose" type="button" title="Close (Esc)" aria-label="Close">✕</button>
+      </div>
+    </div>
+    <div class="stage" id="stage">
+      <img id="vImg" alt="" draggable="false">
+      <button class="nav prev" id="vPrev" type="button" aria-label="Previous image">‹</button>
+      <button class="nav next" id="vNext" type="button" aria-label="Next image">›</button>
+      <span class="counter" id="vCounter"></span>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>
 </html>
-
-
-
-
-
