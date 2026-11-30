@@ -12,7 +12,8 @@ const els = {
   zipBtn: $('downloadZip'), saveBtn: $('saveFolder'), overlay: $('dragOverlay'), toast: $('toast'), groupTools: $('groupTools'),
 };
 
-const state = { items: [], view: [], key: null, keySource: '', seen: new Set(), collapsed: new Set() };
+const freshState = () => ({ items: [], view: [], byId: new Map(), key: null, keySource: '', seen: new Set(), collapsed: new Set() });
+const state = freshState();
 let nextId = 1;
 
 // The old Flutter build registered a service worker; drop it so it can't serve stale files.
@@ -115,7 +116,7 @@ function setKey(key, source) {
   els.copyKey.hidden = false;
   let changed = false;
   for (const it of state.items) {
-    if (it.type.kind === 'audio' && !it.type.plain && it.head) { finalize(it); it.el = null; changed = true; }
+    if (it.type.kind === 'audio' && !it.type.plain && it.head) { finalize(it); dropCard(it); changed = true; }
   }
   if (changed) render();
 }
@@ -137,17 +138,62 @@ els.keyForm.addEventListener('submit', (e) => {
 /* ---------- processing ---------- */
 
 function finalize(it) {
-  if (it.url) { URL.revokeObjectURL(it.url); it.url = null; it.blob = null; }
+  if (it.url) URL.revokeObjectURL(it.url);
+  it.url = it.blob = it.block = null;
+  it.ready = false;
   it.warning = null;
   it.needsKey = false;
   if (it.error) return;
-  if (it.type.plain) { it.blob = it.file; it.url = URL.createObjectURL(it.file); return; }
+  if (it.type.plain) { it.ready = true; return; }
   if (it.type.kind === 'audio' && !state.key) { it.needsKey = true; return; }
-  const block = R.restoredBlock(it.head, it.type, state.key);
-  if (it.type.kind === 'audio' && !R.audioLooksValid(block, it.type)) it.warning = 'Wrong key?';
-  else if (!it.signed) it.warning = 'Odd header';
-  it.blob = R.decryptedBlob(it.file, block, it.type);
-  it.url = URL.createObjectURL(it.blob);
+  // Images never need their own bytes here: the first 16 are always the PNG header.
+  it.block = R.restoredBlock(it.head, it.type, state.key);
+  if (it.type.kind === 'audio' && !R.audioLooksValid(it.block, it.type)) it.warning = 'Wrong key?';
+  else if (it.signed === false) it.warning = 'Odd header';
+  it.ready = true;
+}
+
+// The decrypted Blob and its URL are made only when a file is shown, viewed or saved:
+// creating them for 16k files up front takes seconds.
+const blobOf = (it) => (it.blob ||= it.type.plain ? it.file : R.decryptedBlob(it.file, it.block, it.type));
+const urlOf = (it) => (it.url ||= URL.createObjectURL(blobOf(it)));
+
+/** Read the first 40 bytes: header check, PNG size, and (for audio) the bytes to decrypt. */
+async function readMeta(it) {
+  try {
+    it.head = await R.readHead(it.file);
+    it.signed = R.hasSignature(it.head);
+    if (it.type.kind === 'image') Object.assign(it, R.pngSize(it.head));
+  } catch (err) {
+    it.error = err.message || 'Could not read file';
+  }
+}
+
+// Image sizes are read in the background after the files are already on screen.
+const meta = { queue: [], running: false, done: 0 };
+function queueMeta(items) {
+  for (const it of items) meta.queue.push(it);
+  if (!meta.running) runMeta();
+}
+async function runMeta() {
+  meta.running = true;
+  meta.done = 0;
+  while (meta.queue.length) {
+    // Small batches with a pause between them keep clicks and scrolling responsive.
+    await new Promise((r) => setTimeout(r, 0));
+    const batch = meta.queue.splice(0, 200);
+    await pool(batch, 16, async (it) => {
+      if (!it.head && !it.error) await readMeta(it);
+      if (it.signed === false && !it.warning) it.warning = 'Odd header';
+      refreshCard(it);
+    });
+    meta.done += batch.length;
+    progress(meta.done, meta.done + meta.queue.length, 'Reading image sizes');
+  }
+  progress();
+  meta.running = false;
+  if (els.sort.value === 'dims') render();
+  else updateStats();
 }
 
 async function addFiles({ list, skipped }) {
@@ -177,38 +223,40 @@ async function addFiles({ list, skipped }) {
   els.body.classList.add('has-files');
   els.workspace.hidden = false;
 
-  const added = [];
-  let done = 0;
-  progress(0, fresh.length, 'Reading');
-  await pool(fresh, 24, async ({ file, path }) => {
+  const added = fresh.map(({ file, path }) => {
     const type = R.typeOf(file.name);
     const it = {
       id: nextId++, file, path, type, size: file.size,
       name: R.outputName(file.name, type), outPath: R.outputName(path, type), folder: dirname(path),
     };
-    if (type.plain) { added.push(it); return; }
-    try {
-      it.head = await R.readHead(file);
-      if (it.head.length < 32) throw new Error('File is too small');
-      it.signed = R.hasSignature(it.head);
-      if (type.kind === 'image') Object.assign(it, R.pngSize(it.head));
-    } catch (err) {
-      it.error = err.message || 'Could not read file';
-    }
-    added.push(it);
-    if (++done % 50 === 0) progress(done, fresh.length, 'Reading');
+    if (!type.plain && file.size < 32) it.error = 'File is too small';
+    state.byId.set(it.id, it);
+    return it;
+  });
+  const encImages = added.filter((it) => !it.type.plain && it.type.kind === 'image' && !it.error);
+  const encAudio = added.filter((it) => !it.type.plain && it.type.kind === 'audio' && !it.error);
+
+  // Audio must be read up front (its first bytes get decrypted); usually far fewer files than images.
+  let done = 0;
+  if (encAudio.length) progress(0, encAudio.length, 'Reading audio');
+  await pool(encAudio, 16, async (it) => {
+    await readMeta(it);
+    if (++done % 50 === 0) progress(done, encAudio.length, 'Reading audio');
   });
   progress();
 
   if (!state.key) {
-    const img = added.find((it) => it.type.kind === 'image' && !it.type.plain && it.signed && !it.error);
-    if (img) setKey(R.keyFromImageHead(img.head), 'recovered from ' + img.name);
+    for (const img of encImages.slice(0, 8)) {
+      await readMeta(img);
+      if (img.signed) { setKey(R.keyFromImageHead(img.head), 'recovered from ' + img.name); break; }
+    }
   }
 
   added.forEach(finalize);
   state.items.push(...added);
   rebuildFolderFilter();
   render();
+  queueMeta(encImages.filter((it) => !it.head));
 
   const needKey = added.filter((it) => it.needsKey).length;
   if (needKey) toast(`${needKey} audio file(s) need the key. Add System.json or any image from the same game, or paste the key.`, 6000);
@@ -252,6 +300,18 @@ function computeView() {
 
 const AUDIO_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>';
 
+const subText = (it) => [it.width ? `${it.width}×${it.height}` : it.type.ext.toUpperCase(), fmtSize(it.size), it.folder].filter(Boolean).join(' · ');
+
+// Thumbnails only hold an image while near the screen, so 16k files don't keep 16k decoded images in memory.
+const imgObserver = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    const img = e.target._img;
+    if (!img) continue;
+    if (e.isIntersecting) { if (!img.getAttribute('src')) img.src = e.target._url; }
+    else if (img.getAttribute('src')) img.removeAttribute('src');
+  }
+}, { rootMargin: '1200px 0px' });
+
 function buildCard(it) {
   const card = document.createElement('div');
   card.className = 'card' + (it.type.kind === 'audio' ? ' audio' : '') + (it.error || it.needsKey ? ' bad' : '');
@@ -263,13 +323,14 @@ function buildCard(it) {
     thumb.type = 'button';
     thumb.className = 'thumb';
     thumb.setAttribute('aria-label', 'View ' + it.name);
-    if (it.url) {
+    if (it.ready && !it.error) {
       const img = new Image();
-      img.loading = 'lazy';
       img.decoding = 'async';
       img.alt = '';
-      img.src = it.url;
       thumb.append(img);
+      card._img = img;
+      card._url = urlOf(it);
+      imgObserver.observe(card);
     } else {
       thumb.textContent = '⚠';
       thumb.disabled = true;
@@ -278,30 +339,48 @@ function buildCard(it) {
     thumb = document.createElement('div');
     thumb.className = 'thumb';
     thumb.innerHTML = AUDIO_ICON;
-    if (it.url) {
+    if (it.ready) {
       const audio = document.createElement('audio');
       audio.controls = true;
       audio.preload = 'none';
-      audio.src = it.url;
+      audio.src = urlOf(it);
       thumb.append(audio);
     }
   }
 
-  const meta = document.createElement('div');
-  meta.className = 'meta';
+  const metaEl = document.createElement('div');
+  metaEl.className = 'meta';
   const name = document.createElement('div');
   name.className = 'name';
   name.textContent = it.name;
   name.title = it.outPath;
   const sub = document.createElement('div');
   sub.className = 'sub';
-  sub.textContent = [it.width ? `${it.width}×${it.height}` : it.type.ext.toUpperCase(), fmtSize(it.size), it.folder].filter(Boolean).join(' · ');
+  sub.textContent = subText(it);
   sub.title = it.folder;
 
   const row = document.createElement('div');
   row.className = 'row';
-  const status = it.error || (it.needsKey && 'Needs key') || it.warning;
   const badge = document.createElement('span');
+  row.append(badge);
+  setBadge(badge, it);
+  if (it.ready) {
+    const a = document.createElement('a');
+    a.className = 'btn small dl';
+    a.href = urlOf(it);
+    a.download = it.name;
+    a.textContent = 'Download';
+    row.append(a);
+  }
+  metaEl.append(name, sub, row);
+  card.append(thumb, metaEl);
+  return card;
+}
+
+function setBadge(badge, it) {
+  const status = it.error || (it.needsKey && 'Needs key') || it.warning;
+  badge.className = '';
+  badge.textContent = '';
   if (status) {
     badge.className = 'badge ' + (it.error || it.needsKey ? 'err' : 'warn');
     badge.textContent = status;
@@ -309,131 +388,194 @@ function buildCard(it) {
     badge.className = 'badge plain';
     badge.textContent = 'Not encrypted';
   }
-  row.append(badge);
-  if (it.url) {
-    const a = document.createElement('a');
-    a.className = 'btn small dl';
-    a.href = it.url;
-    a.download = it.name;
-    a.textContent = 'Download';
-    row.append(a);
-  }
-  meta.append(name, sub, row);
-  card.append(thumb, meta);
-  return card;
 }
 
-function buildGroupHeader(folder, count) {
+/** Update a card in place after its size / header info arrives. */
+function refreshCard(it) {
+  if (!it.el) return;
+  it.el.querySelector('.sub').textContent = subText(it);
+  setBadge(it.el.querySelector('.row > span'), it);
+}
+
+/** Throw away a card so it is rebuilt next time (e.g. its status changed). */
+function dropCard(it) {
+  if (!it.el) return null;
+  imgObserver.unobserve(it.el);
+  const old = it.el;
+  it.el = null;
+  return old;
+}
+
+/* Sections: one per folder (or one unnamed section when not sorted by folder).
+   Cards are added in chunks as a section's end scrolls near the screen, and a
+   collapse only hides that section, so nothing else is touched. */
+const CHUNK = 120;
+let sections = [];
+
+const moreObserver = new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.isIntersecting) fillSection(e.target._section);
+}, { rootMargin: '1500px 0px' });
+
+function fillSection(sec) {
+  if (sec.collapsed || sec.shown >= sec.items.length) return;
+  const end = Math.min(sec.items.length, sec.shown + CHUNK);
+  const frag = document.createDocumentFragment();
+  for (let i = sec.shown; i < end; i++) {
+    const it = sec.items[i];
+    frag.append((it.el ||= buildCard(it)));
+  }
+  sec.shown = end;
+  sec.body.append(frag);
+  // Re-observing makes the observer report again if the end is still near the screen.
+  moreObserver.unobserve(sec.sentinel);
+  if (sec.shown < sec.items.length) moreObserver.observe(sec.sentinel);
+  else sec.sentinel.remove();
+}
+
+function buildGroupHeader(sec) {
   const h = document.createElement('h2');
   h.className = 'group';
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.dataset.folder = folder;
-  btn.setAttribute('aria-expanded', String(!state.collapsed.has(folder)));
+  btn.dataset.folder = sec.folder;
+  btn.setAttribute('aria-expanded', String(!sec.collapsed));
   btn.title = 'Click to show or hide this folder';
+  btn._section = sec;
   const chevron = document.createElement('span');
   chevron.className = 'chev';
   chevron.setAttribute('aria-hidden', 'true');
   chevron.textContent = '▾';
   const n = document.createElement('span');
   n.className = 'count';
-  n.textContent = count.toLocaleString();
-  btn.append(chevron, folder || 'Files', n);
+  n.textContent = sec.items.length.toLocaleString();
+  btn.append(chevron, sec.folder || 'Files', n);
   h.append(btn);
+  sec.button = btn;
   return h;
 }
 
-function setCollapsed(folders, collapse) {
-  for (const f of folders) collapse ? state.collapsed.add(f) : state.collapsed.delete(f);
-  render();
+function setSectionCollapsed(sec, collapse, fillNow = true) {
+  if (!sec.button || sec.collapsed === collapse) return;
+  sec.collapsed = collapse;
+  collapse ? state.collapsed.add(sec.folder) : state.collapsed.delete(sec.folder);
+  sec.el.classList.toggle('collapsed', collapse);
+  sec.button.setAttribute('aria-expanded', String(!collapse));
+  // One section opened by a click: show its first cards at once. For "Expand all",
+  // leave it to the observer so only sections near the screen build cards.
+  if (!collapse && sec.shown === 0 && fillNow) fillSection(sec);
 }
 
 function render() {
   computeView();
-  const frag = document.createDocumentFragment();
-  // When sorted by folder, split the grid into one section per folder.
-  const counts = new Map();
-  for (const it of state.view) counts.set(it.folder, (counts.get(it.folder) || 0) + 1);
-  const grouped = els.sort.value === 'path' && counts.size > 0;
-  let lastFolder = null;
-  for (const it of state.view) {
-    if (grouped && it.folder !== lastFolder) {
-      lastFolder = it.folder;
-      frag.append(buildGroupHeader(it.folder, counts.get(it.folder)));
+  moreObserver.disconnect();
+  const grouped = els.sort.value === 'path';
+  const groups = new Map();
+  if (grouped) {
+    for (const it of state.view) {
+      let list = groups.get(it.folder);
+      if (!list) groups.set(it.folder, (list = []));
+      list.push(it);
     }
-    if (grouped && state.collapsed.has(it.folder)) continue;
-    frag.append((it.el ||= buildCard(it)));
+  } else if (state.view.length) {
+    groups.set(null, state.view);
   }
-  els.groupTools.hidden = !grouped;
+
+  sections = [];
+  const frag = document.createDocumentFragment();
+  for (const [folder, items] of groups) {
+    const sec = { folder, items, shown: 0, collapsed: grouped && state.collapsed.has(folder) };
+    sec.el = document.createElement('section');
+    sec.el.className = 'folder' + (sec.collapsed ? ' collapsed' : '');
+    if (grouped) sec.el.append(buildGroupHeader(sec));
+    sec.body = document.createElement('div');
+    sec.body.className = 'cards';
+    sec.sentinel = document.createElement('div');
+    sec.sentinel.className = 'sentinel';
+    sec.sentinel._section = sec;
+    sec.el.append(sec.body, sec.sentinel);
+    frag.append(sec.el);
+    sections.push(sec);
+  }
   els.grid.replaceChildren(frag);
+
+  // Fill roughly the first screen right away (no blank flash), the rest as you scroll.
+  let budget = CHUNK;
+  for (const sec of sections) {
+    if (budget <= 0) break;
+    if (sec.collapsed) continue;
+    fillSection(sec);
+    budget -= sec.shown;
+  }
+  for (const sec of sections) if (sec.shown < sec.items.length) moreObserver.observe(sec.sentinel);
+
+  els.groupTools.hidden = !grouped || !sections.length;
   els.empty.hidden = state.view.length > 0 || state.items.length === 0;
   updateStats();
 }
 
 function updateStats() {
   const items = state.items;
-  const images = items.filter((it) => it.type.kind === 'image').length;
+  let images = 0, needKey = 0, errors = 0, total = 0, plain = 0, ready = 0;
+  const folders = new Set();
+  for (const it of items) {
+    if (it.type.kind === 'image') images++;
+    if (it.needsKey) needKey++;
+    if (it.error) errors++;
+    if (it.type.plain) plain++;
+    total += it.size;
+    folders.add(it.folder);
+  }
+  for (const it of state.view) if (it.ready) ready++;
   const audio = items.length - images;
-  const needKey = items.filter((it) => it.needsKey).length;
-  const errors = items.filter((it) => it.error).length;
-  const total = items.reduce((s, it) => s + it.size, 0);
-  const plain = items.filter((it) => it.type.plain).length;
-  const folders = new Set(items.map((it) => it.folder)).size;
   const parts = [`${images.toLocaleString()} image${images === 1 ? '' : 's'}`];
   if (audio) parts.push(`${audio.toLocaleString()} audio`);
   if (plain) parts.push(`${plain.toLocaleString()} not encrypted`);
-  if (folders > 1) parts.push(`${folders.toLocaleString()} folders`);
+  if (folders.size > 1) parts.push(`${folders.size.toLocaleString()} folders`);
   parts.push(fmtSize(total));
   if (state.view.length !== items.length) parts.push(`showing ${state.view.length.toLocaleString()}`);
-  els.stats.innerHTML = '';
-  els.stats.append(parts.join(' · '));
-  for (const [n, label, cls] of [[needKey, 'need key', 'err'], [errors, 'failed', 'err']]) {
+  els.stats.replaceChildren(parts.join(' · '));
+  for (const [n, label] of [[needKey, 'need key'], [errors, 'failed']]) {
     if (!n) continue;
     const s = document.createElement('span');
-    s.className = cls;
+    s.className = 'err';
     s.textContent = ` · ${n.toLocaleString()} ${label}`;
     els.stats.append(s);
   }
-  const ready = state.view.filter((it) => it.blob).length;
   els.zipBtn.textContent = `Download ZIP (${ready.toLocaleString()})`;
   els.zipBtn.disabled = !ready;
   els.saveBtn.disabled = !ready;
 }
 
-// Unencrypted images: read their size once they load.
+const itemOfCard = (el) => state.byId.get(+el.closest('.card')?.dataset.id);
+
+// Unencrypted images (and images loaded before their size was read): take the size from the image.
 els.grid.addEventListener('load', (e) => {
   if (e.target.tagName !== 'IMG') return;
-  const card = e.target.closest('.card');
-  const it = state.items.find((x) => x.id === +card.dataset.id);
+  const it = itemOfCard(e.target);
   if (!it || it.width) return;
   it.width = e.target.naturalWidth;
   it.height = e.target.naturalHeight;
-  card.querySelector('.sub').textContent = [`${it.width}×${it.height}`, fmtSize(it.size), it.folder].filter(Boolean).join(' · ');
+  refreshCard(it);
 }, true);
 
-// Images that turn out not to be valid PNGs.
+// Images that turn out not to be valid.
 els.grid.addEventListener('error', (e) => {
-  if (e.target.tagName !== 'IMG') return;
-  const card = e.target.closest('.card');
-  const it = state.items.find((x) => x.id === +card.dataset.id);
+  if (e.target.tagName !== 'IMG' || !e.target.getAttribute('src')) return;
+  const it = itemOfCard(e.target);
   if (!it || it.error) return;
   it.error = 'Not a valid image';
-  const fresh = buildCard(it);
-  it.el = fresh;
-  card.replaceWith(fresh);
+  const old = dropCard(it);
+  old?.replaceWith((it.el = buildCard(it)));
   updateStats();
 }, true);
 
-$('collapseAll').addEventListener('click', () => setCollapsed(new Set(state.view.map((it) => it.folder)), true));
-$('expandAll').addEventListener('click', () => setCollapsed([...state.collapsed], false));
+$('collapseAll').addEventListener('click', () => sections.forEach((s) => setSectionCollapsed(s, true)));
+$('expandAll').addEventListener('click', () => sections.forEach((s) => setSectionCollapsed(s, false, false)));
 
 els.grid.addEventListener('click', (e) => {
   const group = e.target.closest('.group button');
   if (group) {
-    const folder = group.dataset.folder;
-    setCollapsed([folder], !state.collapsed.has(folder));
-    // Keep the clicked header under the pointer and focused after re-render.
-    els.grid.querySelector(`.group button[data-folder="${CSS.escape(folder)}"]`)?.focus({ preventScroll: true });
+    setSectionCollapsed(group._section, !group._section.collapsed);
     return;
   }
   const thumb = e.target.closest('button.thumb');
@@ -553,11 +695,11 @@ function reportError(err) {
 
 function exportEntries() {
   const used = new Set();
-  return state.view.filter((it) => it.blob).map((it) => {
+  return state.view.filter((it) => it.ready).map((it) => {
     let name = it.outPath;
     for (let n = 2; used.has(name.toLowerCase()); n++) name = it.outPath.replace(/(\.[^.]+)$/, ` (${n})$1`);
     used.add(name.toLowerCase());
-    return { name, blob: it.blob };
+    return { name, blob: blobOf(it) };
   });
 }
 
@@ -630,7 +772,11 @@ if ('showDirectoryPicker' in window) {
 
 $('clearAll').addEventListener('click', () => {
   for (const it of state.items) if (it.url) URL.revokeObjectURL(it.url);
-  Object.assign(state, { items: [], view: [], key: null, keySource: '', seen: new Set(), collapsed: new Set() });
+  meta.queue.length = 0;
+  imgObserver.disconnect();
+  moreObserver.disconnect();
+  sections = [];
+  Object.assign(state, freshState());
   els.grid.replaceChildren();
   els.keyValue.textContent = 'not found yet';
   els.keySource.textContent = '';
@@ -650,7 +796,7 @@ const V = {
 };
 
 function openViewer(id) {
-  V.list = state.view.filter((it) => it.type.kind === 'image' && it.url && !it.error);
+  V.list = state.view.filter((it) => it.type.kind === 'image' && it.ready && !it.error);
   V.index = Math.max(0, V.list.findIndex((it) => it.id === id));
   if (!V.list.length) return;
   V.dialog.showModal();
@@ -661,10 +807,13 @@ function showImage() {
   const it = V.list[V.index];
   const img = V.img;
   img.style.visibility = 'hidden';
-  img.onload = () => { fitImage(); img.style.visibility = ''; };
-  img.src = it.url;
+  const setMeta = (w, h) => {
+    $('vMeta').textContent = [w ? `${w}×${h}` : '', fmtSize(it.size), it.folder].filter(Boolean).join(' · ');
+  };
+  img.onload = () => { setMeta(img.naturalWidth, img.naturalHeight); fitImage(); img.style.visibility = ''; };
+  img.src = urlOf(it);
   $('vName').textContent = it.name;
-  $('vMeta').textContent = [`${it.width}×${it.height}`, fmtSize(it.size), it.folder].filter(Boolean).join(' · ');
+  setMeta(it.width, it.height);
   $('vCounter').textContent = `${V.index + 1} / ${V.list.length}`;
   const multi = V.list.length > 1;
   $('vPrev').hidden = $('vNext').hidden = $('vCounter').hidden = !multi;
@@ -718,7 +867,7 @@ $('vNext').addEventListener('click', () => step(1));
 $('vClose').addEventListener('click', () => V.dialog.close());
 $('vDownload').addEventListener('click', () => {
   const it = V.list[V.index];
-  const a = Object.assign(document.createElement('a'), { href: it.url, download: it.name });
+  const a = Object.assign(document.createElement('a'), { href: urlOf(it), download: it.name });
   document.body.append(a);
   a.click();
   a.remove();

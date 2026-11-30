@@ -167,10 +167,17 @@ body.has-files .dropzone { display: none; }
 .progress .bar::after { content: ""; position: absolute; inset: 0; width: var(--p, 0%); background: var(--accent); transition: width .1s; }
 
 /* Grid */
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--thumb), 1fr)); gap: 12px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--thumb), 1fr)); gap: 12px; }
+.folder + .folder { margin-top: 6px; }
+.folder:has(> .group) .cards { margin-top: 10px; }
+.folder.collapsed .cards, .folder.collapsed .sentinel { display: none; }
+.sentinel { height: 1px; }
 .card {
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
   overflow: hidden; display: flex; flex-direction: column; box-shadow: var(--shadow); min-width: 0;
+  /* Skip layout and paint for cards that are off screen. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--thumb) auto calc(var(--thumb) + 84px);
 }
 .thumb {
   position: relative; aspect-ratio: 1; display: grid; place-items: center; overflow: hidden;
@@ -190,11 +197,7 @@ body.has-files .dropzone { display: none; }
 .badge.err { color: var(--err); background: color-mix(in srgb, var(--err) 14%, transparent); }
 .badge.plain { color: var(--muted); background: var(--surface-2); font-weight: 500; }
 .card.bad .thumb { cursor: default; }
-.group {
-  grid-column: 1 / -1; margin: 6px 0 0; font-size: 14px;
-  border-bottom: 1px solid var(--border);
-}
-.group:first-child { margin-top: 0; }
+.group { margin: 0; font-size: 14px; border-bottom: 1px solid var(--border); }
 .group button {
   display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left;
   font: inherit; font-weight: 650; color: var(--text); background: none; border: 0;
@@ -279,7 +282,7 @@ body.has-files .dropzone { display: none; }
   .toolbar { position: static; }
   .toolbar .actions { margin-left: 0; }
   .range { display: none; }
-  .grid { grid-template-columns: repeat(auto-fill, minmax(min(var(--thumb), 140px), 1fr)); gap: 8px; }
+  .cards { grid-template-columns: repeat(auto-fill, minmax(min(var(--thumb), 140px), 1fr)); gap: 8px; }
   .nav { width: 36px; height: 52px; font-size: 26px; }
   .viewer-tools .btn.small { padding: 4px 8px; }
 }
