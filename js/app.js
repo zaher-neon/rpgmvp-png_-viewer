@@ -9,10 +9,10 @@ const els = {
   progress: $('progress'), search: $('search'), kind: $('kindFilter'), folder: $('folderFilter'),
   sort: $('sort'), thumb: $('thumbSize'), pixelated: $('pixelated'),
   keyValue: $('keyValue'), keySource: $('keySource'), copyKey: $('copyKey'), keyForm: $('keyForm'), keyInput: $('keyInput'),
-  zipBtn: $('downloadZip'), saveBtn: $('saveFolder'), overlay: $('dragOverlay'), toast: $('toast'),
+  zipBtn: $('downloadZip'), saveBtn: $('saveFolder'), overlay: $('dragOverlay'), toast: $('toast'), groupTools: $('groupTools'),
 };
 
-const state = { items: [], view: [], key: null, keySource: '', seen: new Set() };
+const state = { items: [], view: [], key: null, keySource: '', seen: new Set(), collapsed: new Set() };
 let nextId = 1;
 
 // The old Flutter build registered a service worker; drop it so it can't serve stale files.
@@ -323,6 +323,31 @@ function buildCard(it) {
   return card;
 }
 
+function buildGroupHeader(folder, count) {
+  const h = document.createElement('h2');
+  h.className = 'group';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.dataset.folder = folder;
+  btn.setAttribute('aria-expanded', String(!state.collapsed.has(folder)));
+  btn.title = 'Click to show or hide this folder';
+  const chevron = document.createElement('span');
+  chevron.className = 'chev';
+  chevron.setAttribute('aria-hidden', 'true');
+  chevron.textContent = '▾';
+  const n = document.createElement('span');
+  n.className = 'count';
+  n.textContent = count.toLocaleString();
+  btn.append(chevron, folder || '(top level)', n);
+  h.append(btn);
+  return h;
+}
+
+function setCollapsed(folders, collapse) {
+  for (const f of folders) collapse ? state.collapsed.add(f) : state.collapsed.delete(f);
+  render();
+}
+
 function render() {
   computeView();
   const frag = document.createDocumentFragment();
@@ -334,16 +359,12 @@ function render() {
   for (const it of state.view) {
     if (grouped && it.folder !== lastFolder) {
       lastFolder = it.folder;
-      const h = document.createElement('h2');
-      h.className = 'group';
-      h.textContent = it.folder || '(top level)';
-      const count = document.createElement('span');
-      count.textContent = counts.get(it.folder).toLocaleString();
-      h.append(count);
-      frag.append(h);
+      frag.append(buildGroupHeader(it.folder, counts.get(it.folder)));
     }
+    if (grouped && state.collapsed.has(it.folder)) continue;
     frag.append((it.el ||= buildCard(it)));
   }
+  els.groupTools.hidden = !grouped;
   els.grid.replaceChildren(frag);
   els.empty.hidden = state.view.length > 0 || state.items.length === 0;
   updateStats();
@@ -403,7 +424,18 @@ els.grid.addEventListener('error', (e) => {
   updateStats();
 }, true);
 
+$('collapseAll').addEventListener('click', () => setCollapsed(new Set(state.view.map((it) => it.folder)), true));
+$('expandAll').addEventListener('click', () => setCollapsed([...state.collapsed], false));
+
 els.grid.addEventListener('click', (e) => {
+  const group = e.target.closest('.group button');
+  if (group) {
+    const folder = group.dataset.folder;
+    setCollapsed([folder], !state.collapsed.has(folder));
+    // Keep the clicked header under the pointer and focused after re-render.
+    els.grid.querySelector(`.group button[data-folder="${CSS.escape(folder)}"]`)?.focus({ preventScroll: true });
+    return;
+  }
   const thumb = e.target.closest('button.thumb');
   if (thumb) openViewer(+thumb.closest('.card').dataset.id);
 });
@@ -598,7 +630,7 @@ if ('showDirectoryPicker' in window) {
 
 $('clearAll').addEventListener('click', () => {
   for (const it of state.items) if (it.url) URL.revokeObjectURL(it.url);
-  Object.assign(state, { items: [], view: [], key: null, keySource: '', seen: new Set() });
+  Object.assign(state, { items: [], view: [], key: null, keySource: '', seen: new Set(), collapsed: new Set() });
   els.grid.replaceChildren();
   els.keyValue.textContent = 'not found yet';
   els.keySource.textContent = '';

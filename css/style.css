@@ -191,12 +191,22 @@ body.has-files .dropzone { display: none; }
 .badge.plain { color: var(--muted); background: var(--surface-2); font-weight: 500; }
 .card.bad .thumb { cursor: default; }
 .group {
-  grid-column: 1 / -1; display: flex; align-items: baseline; gap: 8px;
-  font-size: 14px; font-weight: 650; margin: 14px 0 0; padding-bottom: 6px;
-  border-bottom: 1px solid var(--border); word-break: break-all;
+  grid-column: 1 / -1; margin: 6px 0 0; font-size: 14px;
+  border-bottom: 1px solid var(--border);
 }
 .group:first-child { margin-top: 0; }
-.group span { font-size: 12px; font-weight: 500; color: var(--muted); }
+.group button {
+  display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left;
+  font: inherit; font-weight: 650; color: var(--text); background: none; border: 0;
+  padding: 8px 4px 6px; cursor: pointer; word-break: break-all; border-radius: 6px;
+}
+.group button:hover { background: var(--surface-2); }
+.group .chev { display: inline-block; width: 1em; color: var(--muted); transition: transform .15s; }
+.group button[aria-expanded="false"] .chev { transform: rotate(-90deg); }
+.group .count { font-size: 12px; font-weight: 500; color: var(--muted); }
+.group-tools { display: inline-flex; gap: 12px; }
+.link-btn { font: inherit; font-size: 13px; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; }
+.link-btn:hover { text-decoration: underline; }
 .empty { text-align: center; color: var(--muted); padding: 40px 0; }
 
 /* Backgrounds behind transparent images */
