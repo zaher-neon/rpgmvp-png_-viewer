@@ -338,7 +338,7 @@ function buildGroupHeader(folder, count) {
   const n = document.createElement('span');
   n.className = 'count';
   n.textContent = count.toLocaleString();
-  btn.append(chevron, folder || '(top level)', n);
+  btn.append(chevron, folder || 'Files', n);
   h.append(btn);
   return h;
 }
@@ -354,7 +354,7 @@ function render() {
   // When sorted by folder, split the grid into one section per folder.
   const counts = new Map();
   for (const it of state.view) counts.set(it.folder, (counts.get(it.folder) || 0) + 1);
-  const grouped = els.sort.value === 'path' && counts.size > 1;
+  const grouped = els.sort.value === 'path' && counts.size > 0;
   let lastFolder = null;
   for (const it of state.view) {
     if (grouped && it.folder !== lastFolder) {
